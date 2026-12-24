@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "drop",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "drop.nathanielfernandes.ca", "custom_domain": true }],
+  // Passkeys are bound to the custom domain, so no other address may serve the app.
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "drop", "database_id": "190cdf35-3b54-4514-8417-60bf72d12f70" }
+  ],
+  // Parts of large files wait here until the workflow copies the whole file to Bunny.
+  // A lifecycle rule on the bucket deletes anything older than 7 days.
+  "r2_buckets": [{ "binding": "STAGING", "bucket_name": "drop-staging" }],
+  "workflows": [
+    { "name": "drop-copy", "binding": "COPY", "class_name": "CopyToBunny" },
+    { "name": "drop-rename", "binding": "RENAME", "class_name": "RenameFile" }
+  ],
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "7301", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "vars": {
+    // The pull zone, and the storage zone behind it: https://<region host>/<zone name>.
+    "CDN_URL": "https://cdn.nathanielfernandes.ca",
+    "BUNNY_ENDPOINT": "https://ny.storage.bunnycdn.com/nathanielfernandes"
+  },
+  // Set by `bun run secrets`, never stored here. BUNNY_API_KEY is optional: see .env.example.
+  "secrets": { "required": ["AUTH_SECRET", "BUNNY_STORAGE_KEY"] },
+  "observability": { "enabled": true }
+}

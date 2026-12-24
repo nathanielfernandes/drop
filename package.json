@@ -1,0 +1,32 @@
+{
+  "name": "drop",
+  "description": "upload any file, get a link",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run build && wrangler d1 migrations apply drop --local && AUTH_SECRET=local wrangler dev --local-upstream localhost:8787 --upstream-protocol http",
+    "build": "bun build.ts",
+    "check": "wrangler types worker/runtime.d.ts && tsc --noEmit -p src && tsc --noEmit -p sw && tsc --noEmit -p worker",
+    "test": "bun test",
+    "deploy": "bun run check && bun test && bun run build && wrangler d1 migrations apply drop --remote && wrangler deploy",
+    "secrets": "bun tools/secrets.ts",
+    "invite": "bun tools/invite.ts"
+  },
+  "dependencies": {
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
+    "hono": "^5.0.5",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
