@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { encode } from 'uqr';
 import type { Settings } from '../shared/api';
 import { api } from './api';
+import { canConvert } from './convert';
 import { canInstall, install, needsHomeScreenHint } from './install';
-import { keepsLocation, setKeepsLocation } from './prefs';
+import { keepsLocation, keepsMov } from './prefs';
 import { Ask, CopyButton, Dialog, formatDate, formatSize, plural } from './ui';
 
 function Qr({ text }: { text: string }) {
@@ -26,7 +27,8 @@ export function SettingsDialog({ settings, status, reload, say, onClose, onSigne
   onClose: () => void;
   onSignedOut: () => void;
 }) {
-  const [strip, setStrip] = useState(() => !keepsLocation());
+  const [strip, setStrip] = useState(() => !keepsLocation.get());
+  const [convert, setConvert] = useState(() => !keepsMov.get());
   const [invite, setInvite] = useState('');
   const [removing, setRemoving] = useState('');
   const attempt = async (work: () => Promise<void>) => {
@@ -63,11 +65,31 @@ export function SettingsDialog({ settings, status, reload, say, onClose, onSigne
             checked={strip}
             onChange={(e) => {
               setStrip(e.target.checked);
-              setKeepsLocation(!e.target.checked);
+              keepsLocation.set(!e.target.checked);
             }}
           />
         </label>
       </section>
+
+      {canConvert && (
+        <section>
+          <label className="line">
+            <span>
+              convert mov to mp4
+              <small>before they upload, so they play anywhere. this removes their location too.</small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={convert}
+              onChange={(e) => {
+                setConvert(e.target.checked);
+                keepsMov.set(!e.target.checked);
+              }}
+            />
+          </label>
+        </section>
+      )}
 
       <section>
         <h3>devices</h3>

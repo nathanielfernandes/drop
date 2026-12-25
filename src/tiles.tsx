@@ -31,9 +31,16 @@ export function Tile({ file, selected, onClick }: {
 }
 
 export function UploadTile({ upload, say }: { upload: uploader.Upload; say: (text: string) => void }) {
-  const { id, name, size, sent, state, error, preview } = upload;
-  const part = state === 'copying' ? 1 : size ? sent / size : 0;
-  const status = { waiting: 'waiting', sending: `${Math.floor(part * 100)}%`, copying: 'finishing', failed: error }[state];
+  const { id, name, size, sent, state, converted = 0, error, preview } = upload;
+  const part = state === 'copying' ? 1 : state === 'converting' ? converted : size ? sent / size : 0;
+  const percent = `${Math.floor(part * 100)}%`;
+  const status = {
+    waiting: 'waiting',
+    converting: `to mp4, ${percent}`,
+    sending: percent,
+    copying: 'finishing',
+    failed: error
+  }[state];
   return (
     <div className={`tile sending ${state}`} title={name}>
       {preview ? (

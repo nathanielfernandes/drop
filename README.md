@@ -9,6 +9,7 @@ upload any file, get a link. a tiny private file host for one person, on cloudfl
 - passkeys only, there is no password to leak
 - rename a file and its link follows, old links keep working
 - strips the gps location from photos before they leave your device
+- turns mov videos into mp4s that play anywhere, right in your browser (desktop only)
 
 **setup**
 

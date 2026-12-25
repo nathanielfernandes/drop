@@ -105,7 +105,8 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
   }, [load, loadSettings]);
 
   useEffect(() => {
-    uploader.onFinished((file) => {
+    uploader.onFinished((file, unconverted) => {
+      if (unconverted) say(`could not convert ${file.name}, so it stayed a mov`);
       if (file.name.toLowerCase().includes(latest.current.toLowerCase())) {
         setFiles((old) =>
           [file, ...old.filter((f) => f.id !== file.id)].sort(
@@ -116,7 +117,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
       setFresh((old) => [...old, file]);
     });
     void first();
-  }, [first]);
+  }, [first, say]);
 
   const searched = useRef(false);
   useEffect(() => {
@@ -136,12 +137,14 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
   }, [next, loadMore]);
 
   const dragging = useDropAndPaste(say);
-  const sending = uploads.some((u) => u.state === 'waiting' || u.state === 'sending');
+  const sending = uploads.some((u) => u.state === 'waiting' || u.state === 'converting' || u.state === 'sending');
   useKeepAwake(sending);
 
   const active = uploads.filter((u) => u.state !== 'failed');
-  const total = active.reduce((n, u) => n + u.size, 0);
-  const progress = total ? active.reduce((n, u) => n + u.sent, 0) / total : 0;
+  // Converting is only worth its own progress when nothing is uploading meanwhile.
+  const converting = active.length > 0 && active.every((u) => u.state === 'converting');
+  const total = converting ? active.length : active.reduce((n, u) => n + u.size, 0);
+  const progress = total ? active.reduce((n, u) => n + (converting ? (u.converted ?? 0) : u.sent), 0) / total : 0;
   const percent = `${Math.floor(progress * 100)}%`;
   useEffect(() => {
     document.title = sending ? `${percent} · drop` : 'drop';
@@ -262,7 +265,13 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
   } else if (active.length > 0) {
     bar = (
       <>
-        <span className="says">{sending ? `uploading ${plural(active.length, 'file')}` : 'finishing, you can close this'}</span>
+        <span className="says">
+          {converting
+            ? `converting ${plural(active.length, 'video')} to mp4`
+            : sending
+              ? `uploading ${plural(active.length, 'file')}`
+              : 'finishing, you can close this'}
+        </span>
         {sending && <span className="tools quiet">{percent}</span>}
         <progress aria-label="all uploads" max={1} value={progress} />
       </>

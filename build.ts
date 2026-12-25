@@ -10,12 +10,14 @@ await Bun.write('dist/_headers', headers.replaceAll('%CDN%', (await config()).cd
 const app = await Bun.build({
   entrypoints: ['src/app.tsx'],
   outdir: 'dist/assets',
-  naming: '[name]-[hash].[ext]',
+  naming: { entry: '[name]-[hash].[ext]', chunk: '[name]-[hash].[ext]', asset: '[name]-[hash].[ext]' },
+  // The video converter is large, and loads only when a video needs it.
+  splitting: true,
   minify: true,
   define: { 'process.env.NODE_ENV': '"production"' }
 });
 const file = (ext: string) => {
-  const output = app.outputs.find((o) => o.path.endsWith(ext));
+  const output = app.outputs.find((o) => o.kind !== 'chunk' && o.path.endsWith(ext));
   if (!output) throw new Error(`the build made no ${ext} file`);
   return `/assets/${output.path.split('/').pop()}`;
 };

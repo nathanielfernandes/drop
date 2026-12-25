@@ -1,9 +1,10 @@
 import { MAX_SIZE, PART_SIZE, type FileItem, type FileMeta, type PendingUpload, type UploadStatus } from '../shared/api';
 import { newId } from '../shared/names';
 import { ApiError, api, put } from './api';
+import { canConvert, discard, isMov, toMp4 } from './convert';
 import { withoutLocation } from './gps';
 import { makePreview, type Preview } from './preview';
-import { keepsLocation } from './prefs';
+import { keepsLocation, keepsMov } from './prefs';
 
 export type Upload = {
   id: string;
@@ -11,12 +12,21 @@ export type Upload = {
   size: number;
   sent: number;
   /** `copying`: every byte is sent and Cloudflare is passing the file on, so the page may close. */
-  state: 'waiting' | 'sending' | 'copying' | 'failed';
+  state: 'waiting' | 'converting' | 'sending' | 'copying' | 'failed';
+  /** From 0 to 1, while converting. */
+  converted?: number;
   error?: string;
   preview?: string;
 };
 
-type Job = { file?: File; abort: AbortController; details?: Preview; etags: string[] };
+type Job = {
+  file?: File;
+  abort: AbortController;
+  details?: Preview;
+  etags: string[];
+  /** Whether `file` is now an MP4 in the browser's storage, or stayed a MOV because that failed. */
+  mp4?: 'made' | 'failed';
+};
 
 const RETRIES = 5;
 const REQUESTS = 4;
@@ -25,14 +35,14 @@ const POLL_MS = 1500;
 let uploads: Upload[] = [];
 const jobs = new Map<string, Job>();
 const listeners = new Set<() => void>();
-let finished: (file: FileItem) => void = () => {};
+let finished: (file: FileItem, unconverted: boolean) => void = () => {};
 
 export const getUploads = () => uploads;
 export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 }
-export const onFinished = (listener: (file: FileItem) => void) => (finished = listener);
+export const onFinished = (listener: typeof finished) => (finished = listener);
 
 function set(next: Upload[]) {
   uploads = next;
@@ -44,6 +54,7 @@ const change = (id: string, patch: Partial<Upload>) =>
 function forget(id: string) {
   const preview = uploads.find((u) => u.id === id)?.preview;
   if (preview) URL.revokeObjectURL(preview);
+  if (jobs.get(id)?.mp4 === 'made') void discard(id);
   jobs.delete(id);
   set(uploads.filter((u) => u.id !== id));
 }
@@ -67,6 +78,7 @@ function limiter(max: number) {
 const request = limiter(REQUESTS);
 // One photo decoded at a time: a phone runs out of memory on more.
 const prepare = limiter(1);
+const convert = limiter(1);
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -146,12 +158,13 @@ const run = (id: string) =>
   guard(id, async (job) => {
     const { signal } = job.abort;
     if (job.file!.size > MAX_SIZE) throw new ApiError(413, 'too large');
+    if (canConvert && !keepsMov.get() && !job.mp4 && isMov(job.file!)) await makeMp4(id, job);
     change(id, { state: 'waiting', error: undefined, sent: 0 });
 
     if (!job.details) {
       await prepare(async () => {
         if (signal.aborted) throw signal.reason;
-        if (!keepsLocation()) job.file = await withoutLocation(job.file!);
+        if (!keepsLocation.get()) job.file = await withoutLocation(job.file!);
         job.details = await makePreview(job.file!);
       });
       if (signal.aborted) throw signal.reason;
@@ -220,6 +233,38 @@ const run = (id: string) =>
     await complete(id, job);
   });
 
+async function makeMp4(id: string, job: Job) {
+  const { signal } = job.abort;
+  change(id, { state: 'converting', converted: 0, error: undefined });
+  await convert(async () => {
+    signal.throwIfAborted();
+    try {
+      let shown = 0;
+      job.file = await toMp4(
+        id,
+        job.file!,
+        (part) => {
+          // It reports every frame, and each change draws the page again.
+          if (part - shown < 0.01) return;
+          shown = part;
+          change(id, { converted: part });
+        },
+        signal
+      );
+      job.mp4 = 'made';
+      change(id, { name: job.file.name, size: job.file.size });
+    } catch (error) {
+      signal.throwIfAborted();
+      console.warn('not converted', error);
+      job.mp4 = 'failed';
+    }
+  });
+  if (!signal.aborted) return;
+  // Cancelled in the last moment, after the upload was forgotten.
+  if (job.mp4 === 'made') await discard(id);
+  throw signal.reason;
+}
+
 async function complete(id: string, job: Job) {
   await steady(job.abort.signal, () => api('POST', `/uploads/${id}/complete`, { etags: job.etags }));
   await watch(id, job);
@@ -244,8 +289,9 @@ async function done(id: string, file: FileItem) {
     img.src = file.thumbUrl;
     await img.decode().catch(() => {});
   }
+  const job = jobs.get(id);
   // Cancelled while the picture loaded.
-  if (!jobs.has(id)) return;
-  finished(file);
+  if (!job) return;
+  finished(file, job.mp4 === 'failed');
   forget(id);
 }
