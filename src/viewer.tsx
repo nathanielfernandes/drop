@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, ExternalLink, Hash, Link, Pencil, Share, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, Hash, Link, Pencil, Share, Trash2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { FileItem, RenameResult, RenameStatus } from '../shared/api';
 import { linkName, splitName } from '../shared/names';
@@ -10,6 +10,8 @@ import { steady } from './uploads';
 const RENAME_POLL_MS = 1500;
 /** About how long the browser takes to slide to the next file. */
 const SLIDE_MS = 500;
+/** More files are asked for when this close to the last one loaded. */
+const AHEAD = 5;
 
 const markdown = (file: FileItem) => `![${splitName(file.name)[0].replace(/[[\]\\]/g, '\\$&')}](${file.url})`;
 
@@ -25,6 +27,11 @@ async function rename(file: FileItem, name: string): Promise<FileItem> {
     if (status.state === 'failed') throw new ApiError(502, 'could not rename it, try again');
   }
 }
+
+const details = (file: FileItem) =>
+  [formatSize(file.size), file.width && file.height ? `${file.width}×${file.height}` : '', formatDate(file.createdAt)]
+    .filter(Boolean)
+    .join(' · ');
 
 /** The file's name, which turns into a field when tapped. The extension stays: the link's type depends on it. */
 function Title({ file, naming, setNaming, onRenamed, say }: {
@@ -74,15 +81,7 @@ function Title({ file, naming, setNaming, onRenamed, say }: {
           <h2>{file.name}</h2>
           <Pencil aria-label="rename" />
         </button>
-        <p className="quiet">
-          {[
-            formatSize(file.size),
-            file.width && file.height ? `${file.width}×${file.height}` : '',
-            formatDate(file.createdAt)
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
+        <p className="quiet">{details(file)}</p>
       </div>
     );
   }
@@ -172,21 +171,29 @@ function Media({ file, current }: { file: FileItem; current: boolean }) {
   );
 }
 
-export function Viewer({ files, index, purges, startNaming, status, say, onIndex, onRenamed, remove, onClose }: {
-  files: FileItem[];
-  index: number;
+/** What only the owner can do with a file. */
+type Owner = {
   purges: boolean;
   startNaming: boolean;
-  status: string;
   say: (text: string) => void;
-  onIndex: (index: number) => void;
   onRenamed: (file: FileItem) => void;
   remove: (file: FileItem) => Promise<void>;
+};
+
+export function Viewer({ files, index, owner, saveUrl, status, onIndex, onNearEnd, onClose }: {
+  files: FileItem[];
+  index: number;
+  owner?: Owner;
+  /** The address that downloads a file, for visitors. */
+  saveUrl?: (file: FileItem) => string;
+  status: string;
+  onIndex: (index: number) => void;
+  onNearEnd: () => void;
   onClose: () => void;
 }) {
   const file = files[index]!;
   // Both belong to one file, and end when another is shown.
-  const [naming, setNaming] = useState<string | null>(startNaming ? file.id : null);
+  const [naming, setNaming] = useState<string | null>(owner?.startNaming ? file.id : null);
   const [asking, setAsking] = useState<string | null>(null);
   const strip = useRef<HTMLDivElement>(null);
   const shown = () => Math.round(strip.current!.scrollLeft / strip.current!.clientWidth);
@@ -235,14 +242,21 @@ export function Viewer({ files, index, purges, startNaming, status, say, onIndex
   return (
     <Dialog label={file.name} className="viewer" status={status} onClose={onClose}>
       <header>
-        <Title
-          key={file.id}
-          file={file}
-          naming={naming === file.id}
-          setNaming={(on) => setNaming((now) => (on ? file.id : now === file.id ? null : now))}
-          onRenamed={onRenamed}
-          say={say}
-        />
+        {owner ? (
+          <Title
+            key={file.id}
+            file={file}
+            naming={naming === file.id}
+            setNaming={(on) => setNaming((now) => (on ? file.id : now === file.id ? null : now))}
+            onRenamed={owner.onRenamed}
+            say={owner.say}
+          />
+        ) : (
+          <div className="title">
+            <h2>{file.name}</h2>
+            <p className="quiet">{details(file)}</p>
+          </div>
+        )}
         <button className="btn icon" aria-label="close" onClick={onClose}>
           <X />
         </button>
@@ -263,6 +277,7 @@ export function Viewer({ files, index, purges, startNaming, status, say, onIndex
             setNaming(null);
             setAsking(null);
             onIndex(now);
+            if (now >= files.length - AHEAD) onNearEnd();
           }}
         >
           {files.map((f, i) => (
@@ -283,37 +298,51 @@ export function Viewer({ files, index, purges, startNaming, status, say, onIndex
       </div>
 
       <footer>
-        {asking === file.id ? (
+        {owner && asking === file.id ? (
           <Ask
             question={
-              purges
+              owner.purges
                 ? 'delete it? its links stop working.'
                 : 'delete it? people who opened it may still see it for up to 30 days.'
             }
             yes="delete"
-            onYes={() => remove(file)}
+            onYes={() => owner.remove(file)}
             onNo={() => setAsking((now) => (now === file.id ? null : now))}
           />
         ) : (
           <div className="actions">
-            <CopyButton key={file.id} className="solid" text={file.url} label="copy link" icon={<Link />} />
+            {saveUrl && (
+              <a className="solid" href={saveUrl(file)}>
+                <Download />
+                download
+              </a>
+            )}
+            <CopyButton
+              key={file.id}
+              className={saveUrl ? 'btn' : 'solid'}
+              text={file.url}
+              label="copy link"
+              icon={<Link />}
+            />
             {'share' in navigator && (
               <button className="btn" onClick={() => navigator.share({ url: file.url }).catch(() => {})}>
                 <Share />
                 share
               </button>
             )}
-            {file.type.startsWith('image/') && (
+            {owner && file.type.startsWith('image/') && (
               <CopyButton key={`md-${file.id}`} className="btn" text={markdown(file)} label="markdown" icon={<Hash />} />
             )}
             <a className="btn" href={file.url} target="_blank" rel="noreferrer">
               <ExternalLink />
               open
             </a>
-            <button className="btn danger" onClick={() => setAsking(file.id)}>
-              <Trash2 />
-              delete
-            </button>
+            {owner && (
+              <button className="btn danger" onClick={() => setAsking(file.id)}>
+                <Trash2 />
+                delete
+              </button>
+            )}
           </div>
         )}
       </footer>

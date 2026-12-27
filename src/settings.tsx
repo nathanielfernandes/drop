@@ -5,7 +5,7 @@ import type { Settings } from '../shared/api';
 import { api } from './api';
 import { canConvert } from './convert';
 import { canInstall, install, needsHomeScreenHint } from './install';
-import { keepsLocation, keepsMov } from './prefs';
+import { QUALITIES, keepsLocation, keepsMov, mp4Quality, type Quality } from './prefs';
 import { Ask, CopyButton, Dialog, formatDate, formatSize, plural } from './ui';
 
 function Qr({ text }: { text: string }) {
@@ -19,16 +19,20 @@ function Qr({ text }: { text: string }) {
   );
 }
 
-export function SettingsDialog({ settings, status, reload, say, onClose, onSignedOut }: {
+export function SettingsDialog({ settings, shares, status, reload, say, onShares, onClose, onSignedOut }: {
   settings: Settings;
+  /** How many links are live. */
+  shares: number;
   status: string;
   reload: () => Promise<void>;
   say: (text: string) => void;
+  onShares: () => void;
   onClose: () => void;
   onSignedOut: () => void;
 }) {
   const [strip, setStrip] = useState(() => !keepsLocation.get());
   const [convert, setConvert] = useState(() => !keepsMov.get());
+  const [quality, setQuality] = useState(mp4Quality.get);
   const [invite, setInvite] = useState('');
   const [removing, setRemoving] = useState('');
   const attempt = async (work: () => Promise<void>) => {
@@ -52,6 +56,12 @@ export function SettingsDialog({ settings, status, reload, say, onClose, onSigne
           <X />
         </button>
       </header>
+
+      <section>
+        <button className="wide" onClick={onShares}>
+          {shares ? plural(shares, 'shared link') : 'shared links'}
+        </button>
+      </section>
 
       <section>
         <label className="line">
@@ -88,6 +98,27 @@ export function SettingsDialog({ settings, status, reload, say, onClose, onSigne
               }}
             />
           </label>
+          {convert && (
+            <div className="choices" role="radiogroup" aria-label="mp4 quality">
+              {(Object.keys(QUALITIES) as Quality[]).map((q) => (
+                <label key={q}>
+                  <input
+                    type="radio"
+                    name="quality"
+                    checked={quality === q}
+                    onChange={() => {
+                      setQuality(q);
+                      mp4Quality.set(q);
+                    }}
+                  />
+                  <span>
+                    {q}
+                    <small>{QUALITIES[q]}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
         </section>
       )}
 

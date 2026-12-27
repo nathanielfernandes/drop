@@ -1,18 +1,29 @@
 import { Check, Link, Play, RotateCw, X } from 'lucide-react';
+import type { MouseEvent } from 'react';
 import type { FileItem } from '../shared/api';
+import { useHold } from './hooks';
 import { KindIcon } from './kind';
 import { CopyButton, formatSize } from './ui';
 import * as uploader from './uploads';
 
-export function Tile({ file, selected, onClick }: {
+export function Tile({ file, selected, onClick, onHold = () => {} }: {
   file: FileItem;
   /** Null when files are not being selected. */
   selected: boolean | null;
-  onClick: () => void;
+  onClick: (e: MouseEvent) => void;
+  onHold?: () => void;
 }) {
+  const hold = useHold(onHold);
   return (
     <div className="tile">
-      <button className="face" aria-label={file.name} title={file.name} aria-pressed={selected ?? undefined} onClick={onClick}>
+      <button
+        className="face"
+        aria-label={file.name}
+        title={file.name}
+        aria-pressed={selected ?? undefined}
+        onClick={onClick}
+        {...hold}
+      >
         {file.thumbUrl ? (
           <img src={file.thumbUrl} alt="" loading="lazy" decoding="async" />
         ) : (

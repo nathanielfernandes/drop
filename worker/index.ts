@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { account, publicAuth, requireSession } from './auth';
+import { collections, shared } from './collections';
 import type { App } from './env';
 import { files } from './files';
+import { sharePage } from './page';
 
 export { CopyToBunny, RenameFile } from './files';
 
@@ -17,9 +19,12 @@ app.use(async (c, next) => {
   await next();
 });
 app.route('/auth', publicAuth);
+app.route('/shared', shared);
+// Everything below is for the owner only.
 app.use(requireSession);
 app.route('/', account);
 app.route('/', files);
+app.route('/', collections);
 
 app.notFound((c) => c.json({ error: 'not found' }, 404));
 app.onError((error, c) => {
@@ -31,6 +36,7 @@ app.onError((error, c) => {
 
 export default {
   async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname.startsWith('/s/')) return sharePage(request, env);
     const response = await app.fetch(request, env, ctx);
     const headers = new Headers(response.headers);
     headers.set('Cache-Control', 'no-store');

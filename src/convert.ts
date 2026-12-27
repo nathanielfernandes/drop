@@ -1,4 +1,5 @@
 import { splitName } from '../shared/names';
+import { mp4Quality } from './prefs';
 
 const FOLDER = 'converted';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -23,7 +24,7 @@ export async function toMp4(id: string, file: File, onProgress: (part: number) =
   try {
     // Loaded only now, since most uploads never need it.
     const { writeMp4 } = await import('./mp4');
-    await writeMp4(file, out, onProgress, signal);
+    await writeMp4(file, out, mp4Quality.get(), onProgress, signal);
   } catch (error) {
     await out.abort().catch(() => {});
     await discard(id);

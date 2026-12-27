@@ -10,6 +10,8 @@ export type Upload = {
   id: string;
   name: string;
   size: number;
+  /** The folder it goes to, or null for the library itself. */
+  folderId: string | null;
   sent: number;
   /** `copying`: every byte is sent and Cloudflare is passing the file on, so the page may close. */
   state: 'waiting' | 'converting' | 'sending' | 'copying' | 'failed';
@@ -108,11 +110,11 @@ export async function steady<T>(signal: AbortSignal, work: () => Promise<T>): Pr
   }
 }
 
-export function add(files: File[]) {
+export function add(files: File[], folderId: string | null) {
   const added = files.map((file): Upload => {
     const id = newId();
     jobs.set(id, { file, abort: new AbortController(), etags: [] });
-    return { id, name: file.name || 'file', size: file.size, sent: 0, state: 'waiting' };
+    return { id, name: file.name || 'file', size: file.size, folderId, sent: 0, state: 'waiting' };
   });
   set([...added, ...uploads]);
   for (const { id } of added) void run(id);
@@ -180,7 +182,8 @@ const run = (id: string) =>
       size: file.size,
       width,
       height,
-      thumb: thumb?.ext
+      thumb: thumb?.ext,
+      folderId: uploads.find((u) => u.id === id)!.folderId
     };
 
     if (file.size <= PART_SIZE) {

@@ -1,8 +1,16 @@
-/** Files from a drop, with folders opened up. Must be called while the drop event is being handled. */
-export async function droppedFiles(data: DataTransfer): Promise<File[]> {
+export type Dropped = { files: File[]; folders: { name: string; files: File[] }[] };
+
+/** What a drop holds. Folders inside a folder are opened up. Must be called while the drop event is being handled. */
+export async function readDrop(data: DataTransfer): Promise<Dropped> {
   const entries = [...data.items].map((item) => (item.kind === 'file' ? item.webkitGetAsEntry() : null));
-  const found = await Promise.all(entries.map((entry) => (entry ? entryFiles(entry) : [])));
-  return found.flat();
+  const dropped: Dropped = { files: [], folders: [] };
+  for (const entry of entries) {
+    if (!entry) continue;
+    const files = await entryFiles(entry);
+    if (entry.isFile) dropped.files.push(...files);
+    else if (files.length) dropped.folders.push({ name: entry.name, files });
+  }
+  return dropped;
 }
 
 async function entryFiles(entry: FileSystemEntry): Promise<File[]> {

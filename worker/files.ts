@@ -18,7 +18,9 @@ import { duplicate, folder, removeFolder, store, storeLarge, thumbPath } from '.
 import type { App, Ctx } from './env';
 
 const PAGE = 60;
-const COLUMNS = 'id, name, path, type, size, width, height, thumb, created_at';
+const COLUMNS = 'id, name, path, type, size, width, height, thumb, created_at, folder_id';
+// The folder may have been deleted since the upload began.
+const VALUES = '?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM folders WHERE id = ?)';
 
 type FileRow = {
   id: string;
@@ -30,10 +32,11 @@ type FileRow = {
   height: number | null;
   thumb: string | null;
   created_at: number;
+  folder_id: string | null;
 };
 type UploadRow = FileRow & { r2_upload_id: string; state: 'open' | 'copying' | 'failed' };
 
-const bad = (message: string) => new HTTPException(400, { message });
+export const bad = (message: string) => new HTTPException(400, { message });
 
 function toItem(env: Env, row: FileRow): FileItem {
   return {
@@ -45,17 +48,35 @@ function toItem(env: Env, row: FileRow): FileItem {
     height: row.height,
     createdAt: row.created_at,
     url: `${env.CDN_URL}/${row.path}`,
-    thumbUrl: row.thumb && `${env.CDN_URL}/${thumbPath(row.id, row.thumb)}`
+    thumbUrl: row.thumb && `${env.CDN_URL}/${thumbPath(row.id, row.thumb)}`,
+    folderId: row.folder_id
   };
 }
 
-function paramId(c: Ctx): string {
+/** A page of files, newest first. `where` is always written in this code, never taken from a request. */
+export async function listFiles(env: Env, before: string, where: string, ...params: string[]): Promise<FilePage> {
+  const [time, lastId] = before.split('_');
+  const { results } = await env.DB.prepare(
+    `SELECT ${COLUMNS} FROM files WHERE (created_at, id) < (?, ?) AND ${where}
+     ORDER BY created_at DESC, id DESC LIMIT ?`
+  )
+    .bind(Number(time) || Number.MAX_SAFE_INTEGER, lastId ?? '', ...params, PAGE + 1)
+    .all<FileRow>();
+  const page = results.slice(0, PAGE);
+  const last = page.at(-1);
+  return {
+    files: page.map((row) => toItem(env, row)),
+    next: results.length > PAGE && last ? `${last.created_at}_${last.id}` : null
+  };
+}
+
+export function paramId(c: Ctx): string {
   const id = c.req.param('id') ?? '';
   if (!ID_PATTERN.test(id)) throw bad('bad id');
   return id;
 }
 
-function checkName(name: unknown): string {
+export function checkName(name: unknown): string {
   const trimmed = typeof name === 'string' ? name.trim() : '';
   if (!trimmed || trimmed.length > 1024) throw bad('bad name');
   return trimmed;
@@ -74,11 +95,23 @@ function toRow(id: string, meta: FileMeta): FileRow {
     width: side(meta.width),
     height: side(meta.height),
     thumb: meta.thumb === 'webp' || meta.thumb === 'jpg' ? meta.thumb : null,
-    created_at: Date.now()
+    created_at: Date.now(),
+    folder_id: typeof meta.folderId === 'string' ? meta.folderId : null
   };
 }
 
-const values = (r: FileRow) => [r.id, r.name, r.path, r.type, r.size, r.width, r.height, r.thumb, r.created_at];
+const values = (r: FileRow) => [
+  r.id,
+  r.name,
+  r.path,
+  r.type,
+  r.size,
+  r.width,
+  r.height,
+  r.thumb,
+  r.created_at,
+  r.folder_id
+];
 
 const findFile = (env: Env, id: string) =>
   env.DB.prepare(`SELECT ${COLUMNS} FROM files WHERE id = ?`).bind(id).first<FileRow>();
@@ -116,21 +149,11 @@ function bodyLength(c: Ctx, max: number): number {
 // The browser picks each id, so a request it repeats after a lost answer never makes a second copy.
 export const files = new Hono<App>()
   .get('/files', async (c) => {
-    const [time, lastId] = (c.req.query('before') ?? '').split('_');
-    const q = c.req.query('q') ?? '';
-    const { results } = await c.env.DB.prepare(
-      `SELECT ${COLUMNS} FROM files
-       WHERE (created_at, id) < (?, ?) AND (? = '' OR instr(lower(name), lower(?)) > 0)
-       ORDER BY created_at DESC, id DESC LIMIT ?`
-    )
-      .bind(Number(time) || Number.MAX_SAFE_INTEGER, lastId ?? '', q, q, PAGE + 1)
-      .all<FileRow>();
-    const page = results.slice(0, PAGE);
-    const last = page.at(-1);
-    return c.json<FilePage>({
-      files: page.map((row) => toItem(c.env, row)),
-      next: results.length > PAGE && last ? `${last.created_at}_${last.id}` : null
-    });
+    const { before = '', q = '', folder: inside = '' } = c.req.query();
+    const named = 'instr(lower(name), lower(?)) > 0';
+    if (inside) return c.json(await listFiles(c.env, before, `folder_id = ? AND (? = '' OR ${named})`, inside, q, q));
+    // Outside a folder, a search looks in all of them.
+    return c.json(await (q ? listFiles(c.env, before, named, q) : listFiles(c.env, before, 'folder_id IS NULL')));
   })
   .put('/files/:id', async (c) => {
     const id = paramId(c);
@@ -147,7 +170,7 @@ export const files = new Hono<App>()
     if (existing) return c.json(toItem(c.env, existing));
     const row = toRow(id, meta);
     await store(c.env, row.path, c.req.raw.body, size, row.type);
-    await c.env.DB.prepare(`INSERT INTO files (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+    await c.env.DB.prepare(`INSERT INTO files (${COLUMNS}) VALUES (${VALUES}) ON CONFLICT DO NOTHING`)
       .bind(...values(row))
       .run();
     return c.json(toItem(c.env, row));
@@ -202,7 +225,7 @@ export const files = new Hono<App>()
   })
   .get('/uploads', async (c) => {
     const { results } = await c.env.DB.prepare(
-      "SELECT id, name, size, state FROM uploads WHERE state <> 'open' ORDER BY created_at DESC"
+      "SELECT id, name, size, folder_id AS folderId, state FROM uploads WHERE state <> 'open' ORDER BY created_at DESC"
     ).all<PendingUpload>();
     return c.json(results);
   })
@@ -216,7 +239,7 @@ export const files = new Hono<App>()
       // The bucket drops staged parts after 7 days; their rows go here.
       c.env.DB.prepare('DELETE FROM uploads WHERE created_at < ?').bind(Date.now() - 7 * 86_400_000),
       c.env.DB.prepare(
-        `INSERT INTO uploads (${COLUMNS}, r2_upload_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+        `INSERT INTO uploads (${COLUMNS}, r2_upload_id) VALUES (${VALUES}, ?) ON CONFLICT DO NOTHING`
       ).bind(...values(row), uploadId)
     ]);
     return c.body(null, 204);

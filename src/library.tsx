@@ -1,10 +1,13 @@
-import { CheckCheck, Link, Pencil, Search, Settings2, Trash2, Upload, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { FileItem, FilePage, PendingUpload, Settings } from '../shared/api';
+import { CheckCheck, FolderInput, FolderPlus, Link, Pencil, Search, Settings2, Share as ShareIcon, Trash2, Upload, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import type { FileItem, Folder, PendingUpload, Settings, Share } from '../shared/api';
 import { api } from './api';
-import { useDropAndPaste, useKeepAwake } from './hooks';
-import { sharedFiles } from './incoming';
+import { FolderCard, FolderHeader, MoveSheet, NameForm, Sheet, makeFolder, saveFolder } from './folders';
+import { goTo, useDropAndPaste, useFolderId, useKeepAwake } from './hooks';
+import { sharedFiles, type Dropped } from './incoming';
+import { useListing } from './listing';
 import { SettingsDialog } from './settings';
+import { ShareSheet, SharesSheet, contents, type Picked } from './sharing';
 import { Tile, UploadTile } from './tiles';
 import { Ask, CopyButton, dayGroup, formatSize, plural } from './ui';
 import * as uploader from './uploads';
@@ -12,8 +15,15 @@ import { Viewer } from './viewer';
 
 const SEARCH_WAIT_MS = 200;
 const TOAST_MS = 3000;
-/** The viewer asks for more files when this close to the last one loaded. */
-const AHEAD = 5;
+
+/** What is picked. Files are kept whole, because picking goes on across folders and searches. */
+type Selection = { files: Map<string, FileItem>; folders: Set<string> };
+type OpenSheet =
+  | { kind: 'settings' | 'shares' | 'move' }
+  | { kind: 'folder'; folder?: Folder }
+  | { kind: 'share'; picked: Picked };
+
+const matches = (name: string, query: string) => name.toLowerCase().includes(query.toLowerCase());
 
 /** A popover, so that it also shows above an open dialog. */
 function Toast({ text }: { text: string }) {
@@ -37,26 +47,23 @@ function groupByDay(files: FileItem[], uploading: boolean): [string, FileItem[]]
 }
 
 export function Library({ onSignedOut }: { onSignedOut: () => void }) {
-  const [files, setFiles] = useState<FileItem[]>([]);
-  const [next, setNext] = useState<string | null>(null);
-  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const folderId = useFolderId();
   const [query, setQuery] = useState('');
-  // The search that the files on screen answer, which trails `query` by a moment.
-  const [listed, setListed] = useState('');
+  // Trails `query` by a moment, so that typing does not ask the server for every letter.
+  const [searched, setSearched] = useState('');
+  const [folders, setFolders] = useState<Folder[] | null>(null);
+  const [shares, setShares] = useState<Share[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [sheet, setSheet] = useState<OpenSheet | null>(null);
   const [open, setOpen] = useState<{ id: string; naming: boolean } | null>(null);
-  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [selected, setSelected] = useState<Selection | null>(null);
   const [asking, setAsking] = useState(false);
   const [fresh, setFresh] = useState<FileItem[]>([]);
   const [shared, setShared] = useState<File[]>([]);
   const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
   const uploads = useSyncExternalStore(uploader.subscribe, uploader.getUploads);
   const input = useRef<HTMLInputElement>(null);
-  const more = useRef<HTMLDivElement>(null);
-  const latest = useRef(query);
-  latest.current = query;
-  const listing = useRef(0);
 
   const say = useCallback((text: string) => setToast((old) => ({ text, key: (old?.key ?? 0) + 1 })), []);
   useEffect(() => {
@@ -65,33 +72,25 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const load = useCallback(async (q: string, before: string | null) => {
-    const mine = before ? listing.current : ++listing.current;
-    const page = await api<FilePage>('GET', `/files?${new URLSearchParams({ q, before: before ?? '' })}`);
-    // A slower answer to an earlier search, or a page of an earlier list, is out of date.
-    if (latest.current !== q || listing.current !== mine) return;
-    setFiles((old) => {
-      if (!before) return page.files;
-      const known = new Set(old.map((f) => f.id));
-      return [...old, ...page.files.filter((f) => !known.has(f.id))];
-    });
-    setNext(page.next);
-    setListed(q);
-    if (!before) setOpen((now) => (now && page.files.some((f) => f.id === now.id) ? now : null));
-    setState('ready');
-  }, []);
+  const address = `/files?${new URLSearchParams({ q: searched, folder: folderId ?? '' })}`;
+  const list = useListing(folderId ?? '', address, say);
+  const { files, setFiles } = list;
+  const folder = folders?.find((f) => f.id === folderId);
+
   const loadSettings = useCallback(async () => setSettings(await api<Settings>('GET', '/settings')), []);
-  const loadMore = useCallback(() => {
-    if (next) load(latest.current, next).catch((e: Error) => say(e.message));
-  }, [next, load, say]);
+  const loadShares = useCallback(async () => setShares(await api<Share[]>('GET', '/shares')), []);
+  const loadFolders = useCallback(async () => setFolders(await api<Folder[]>('GET', '/folders')), []);
+  /** After files came, went or moved. Only the counts and covers are at stake, so a failure can wait. */
+  const recount = useCallback(() => void loadFolders().catch(() => {}), [loadFolders]);
 
   const first = useCallback(async () => {
-    setState('loading');
+    setFailed(false);
     try {
-      const [, , pending] = await Promise.all([
-        load(latest.current, null),
+      const [pending] = await Promise.all([
+        api<PendingUpload[]>('GET', '/uploads'),
         loadSettings(),
-        api<PendingUpload[]>('GET', '/uploads')
+        loadShares(),
+        loadFolders()
       ]);
       uploader.resume(pending);
       // Only now, signed in for sure: reading the shared files also clears them.
@@ -100,43 +99,60 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
         setShared(await sharedFiles());
       }
     } catch {
-      setState('failed');
+      setFailed(true);
     }
-  }, [load, loadSettings]);
+  }, [loadSettings, loadShares, loadFolders]);
+  useEffect(() => void first(), [first]);
+
+  const onFinished = (file: FileItem, unconverted?: boolean) => {
+    if (unconverted) say(`could not convert ${file.name}, so it stayed a mov`);
+    // Outside a folder, a search looks in all of them.
+    const here = searched && !folderId ? true : file.folderId === folderId;
+    if (here && matches(file.name, searched)) {
+      setFiles((old) =>
+        [file, ...old.filter((f) => f.id !== file.id)].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1))
+      );
+    }
+    setFresh((old) => [...old, file]);
+    if (file.folderId) recount();
+  };
+  // The uploader keeps one listener, while this one changes with what is on screen.
+  const finished = useRef(onFinished);
+  finished.current = onFinished;
+  useEffect(() => {
+    uploader.onFinished((file, unconverted) => finished.current(file, unconverted));
+  }, []);
 
   useEffect(() => {
-    uploader.onFinished((file, unconverted) => {
-      if (unconverted) say(`could not convert ${file.name}, so it stayed a mov`);
-      if (file.name.toLowerCase().includes(latest.current.toLowerCase())) {
-        setFiles((old) =>
-          [file, ...old.filter((f) => f.id !== file.id)].sort(
-            (a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1)
-          )
-        );
-      }
-      setFresh((old) => [...old, file]);
-    });
-    void first();
-  }, [first, say]);
-
-  const searched = useRef(false);
-  useEffect(() => {
-    if (!searched.current) {
-      searched.current = true;
-      return;
-    }
-    const timer = setTimeout(() => load(query, null).catch((e: Error) => say(e.message)), SEARCH_WAIT_MS);
+    const timer = setTimeout(() => setSearched(query), SEARCH_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [query, load, say]);
-
+  }, [query]);
   useEffect(() => {
-    if (!next) return;
-    const seen = new IntersectionObserver(([entry]) => entry!.isIntersecting && loadMore(), { rootMargin: '600px' });
-    seen.observe(more.current!);
-    return () => seen.disconnect();
-  }, [next, loadMore]);
+    setQuery('');
+    setSearched('');
+    setOpen(null);
+  }, [folderId]);
+  // Deleted, perhaps on another device.
+  useEffect(() => {
+    if (folders && folderId && !folder) goTo(null);
+  }, [folders, folderId, folder]);
 
-  const dragging = useDropAndPaste(say);
+  const take = async ({ files: loose, folders: dropped }: Dropped) => {
+    if (loose.length) uploader.add(loose, folderId);
+    for (const { name, files } of dropped) {
+      // Folders do not go inside one another.
+      if (folderId) uploader.add(files, folderId);
+      else {
+        try {
+          uploader.add(files, await makeFolder(name));
+          await loadFolders();
+        } catch (error) {
+          say((error as Error).message);
+        }
+      }
+    }
+  };
+  const dragging = useDropAndPaste((dropped) => void take(dropped), say);
   const sending = uploads.some((u) => u.state === 'waiting' || u.state === 'converting' || u.state === 'sending');
   useKeepAwake(sending);
 
@@ -151,8 +167,10 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
   }, [sending, percent]);
 
   const forget = (ids: Set<string>) => {
-    setFiles((old) => old.filter((f) => !ids.has(f.id)));
-    setFresh((old) => old.filter((f) => !ids.has(f.id)));
+    const stays = (f: FileItem) => !ids.has(f.id);
+    setFiles((old) => old.filter(stays));
+    setFresh((old) => old.filter(stays));
+    recount();
   };
   const renamed = (file: FileItem) => {
     const swap = (old: FileItem[]) => old.map((f) => (f.id === file.id ? file : f));
@@ -172,7 +190,8 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
       say((error as Error).message);
     }
   };
-  const chosen = selected ? files.filter((f) => selected.has(f.id)) : [];
+  const chosen = selected ? [...selected.files.values()] : [];
+  const chosenFolders = selected ? [...selected.folders] : [];
   const stopSelecting = () => {
     setSelected(null);
     setAsking(false);
@@ -193,18 +212,76 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
     stopSelecting();
     say(problem || `${plural(gone.size, 'file')} deleted`);
   };
-  const toggle = (id: string) =>
+  const moved = (to: string | null, name: string) => {
+    const ids = new Set(chosen.map((f) => f.id));
+    setFiles((old) =>
+      old
+        .map((f) => (ids.has(f.id) ? { ...f, folderId: to } : f))
+        .filter((f) => (searched && !folderId) || f.folderId === folderId)
+    );
+    // Some may have come from elsewhere.
+    if (to === folderId) void list.reload();
+    recount();
+    setSheet(null);
+    stopSelecting();
+    say(`moved to ${name}`);
+  };
+  const removeFolder = async (id: string) => {
+    try {
+      await api('DELETE', `/folders/${id}`);
+      goTo(null);
+      recount();
+      void loadShares().catch(() => {});
+      say('folder deleted');
+    } catch (error) {
+      say((error as Error).message);
+    }
+  };
+
+  // Where a shift-click counts from.
+  const anchor = useRef('');
+  const toggle = (picked: FileItem[], on?: boolean) =>
     setSelected((old) => {
-      const now = new Set(old);
-      if (!now.delete(id)) now.add(id);
-      return now;
+      const now = new Map(old?.files);
+      for (const f of picked) {
+        if (on ?? !now.has(f.id)) now.set(f.id, f);
+        else now.delete(f.id);
+      }
+      return { files: now, folders: old?.folders ?? new Set() };
     });
+  const toggleFolder = (id: string) =>
+    setSelected((old) => {
+      const now = new Set(old?.folders);
+      if (!now.delete(id)) now.add(id);
+      return { files: old?.files ?? new Map(), folders: now };
+    });
+  const clickFile = (file: FileItem, e: MouseEvent) => {
+    const from = files.findIndex((f) => f.id === anchor.current);
+    if (selected && e.shiftKey && from >= 0) {
+      const to = files.indexOf(file);
+      toggle(files.slice(Math.min(from, to), Math.max(from, to) + 1), true);
+    } else if (selected || e.shiftKey || e.metaKey || e.ctrlKey) toggle([file]);
+    else return setOpen({ id: file.id, naming: false });
+    anchor.current = file.id;
+  };
+  const selectAll = async () => {
+    try {
+      toggle(await list.loadAll(), true);
+    } catch (error) {
+      say((error as Error).message);
+    }
+  };
 
   const openIndex = open ? files.findIndex((f) => f.id === open.id) : -1;
-  const nothing = !files.length && !uploads.length;
-  const empty = state === 'ready' && nothing && !query && !listed;
+  const sentHere = uploads.filter((u) => u.folderId === folderId);
+  const cards = folderId ? [] : (folders ?? []).filter((f) => matches(f.name, query));
+  const nothing = !files.length && !sentHere.length;
+  const settled = list.state === 'ready' && list.shown === address;
+  const empty = settled && nothing && !query && !searched && (folderId ? !!folder : folders?.length === 0);
   const purges = settings?.purges ?? false;
   const pick = () => input.current!.click();
+  const status = toast?.text ?? '';
+  const closeSheet = () => setSheet(null);
 
   // One bar at a time, whatever matters most now.
   let bar: ReactNode = null;
@@ -223,20 +300,44 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
     ) : (
       <>
         <span className="says">
-          {chosen.length ? `${plural(chosen.length, 'file')}, ${formatSize(chosen.reduce((n, f) => n + f.size, 0))}` : 'tap files to select them'}
+          {chosenFolders.length
+            ? contents(chosen.length, chosenFolders.length)
+            : chosen.length
+              ? `${plural(chosen.length, 'file')}, ${formatSize(chosen.reduce((n, f) => n + f.size, 0))}`
+              : `tap files${cards.length ? ' or folders' : ''} to select them`}
         </span>
-        {chosen.length > 0 && (
+        {chosen.length + chosenFolders.length > 0 && (
           <span className="tools">
-            <CopyButton
+            <button
               className="btn"
-              text={chosen.map((f) => f.url).join('\n')}
-              label={chosen.length === 1 ? 'copy link' : 'copy links'}
-              icon={<Link />}
-            />
-            <button className="btn danger" onClick={() => setAsking(true)}>
-              <Trash2 />
-              delete
+              onClick={() => {
+                const only = chosen.length === 0 && chosenFolders.length === 1;
+                const name = only ? (folders?.find((f) => f.id === chosenFolders[0])?.name ?? '') : '';
+                setSheet({ kind: 'share', picked: { name, files: chosen.map((f) => f.id), folders: chosenFolders } });
+              }}
+            >
+              <ShareIcon />
+              share
             </button>
+            {/* The rest is for files; a folder has its own buttons inside. */}
+            {!chosenFolders.length && (
+              <>
+                <button className="btn" onClick={() => setSheet({ kind: 'move' })}>
+                  <FolderInput />
+                  move
+                </button>
+                <CopyButton
+                  className="btn"
+                  text={chosen.map((f) => f.url).join('\n')}
+                  label={chosen.length === 1 ? 'copy link' : 'copy links'}
+                  icon={<Link />}
+                />
+                <button className="btn danger" onClick={() => setAsking(true)}>
+                  <Trash2 />
+                  delete
+                </button>
+              </>
+            )}
           </span>
         )}
       </>
@@ -253,7 +354,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
           <button
             className="solid"
             onClick={() => {
-              uploader.add(shared);
+              uploader.add(shared, folderId);
               setShared([]);
             }}
           >
@@ -308,12 +409,12 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
           <h1>
             <span className="quiet">~/</span>drop
           </h1>
-          {(files.length > 0 || query || listed) && (
+          {(files.length > 0 || query || searched || (!folderId && !!folders?.length)) && (
             <label className="search">
               <Search aria-hidden />
               <input
                 type="search"
-                placeholder="search"
+                placeholder={folderId ? 'search this folder' : 'search'}
                 aria-label="search by name"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -327,13 +428,30 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
           )}
           <nav>
             {selected ? (
-              <button className="btn done" onClick={stopSelecting}>
-                done
-              </button>
-            ) : (
               <>
                 {files.length > 0 && (
-                  <button className="btn icon" aria-label="select files" title="select" onClick={() => setSelected(new Set())}>
+                  <button className="btn" onClick={() => void selectAll()}>
+                    all
+                  </button>
+                )}
+                <button className="btn done" onClick={stopSelecting}>
+                  done
+                </button>
+              </>
+            ) : (
+              <>
+                {!folderId && folders && !empty && (
+                  <button className="btn icon" aria-label="new folder" title="new folder" onClick={() => setSheet({ kind: 'folder' })}>
+                    <FolderPlus />
+                  </button>
+                )}
+                {(files.length > 0 || cards.length > 0) && (
+                  <button
+                    className="btn icon"
+                    aria-label="select files"
+                    title="select"
+                    onClick={() => setSelected({ files: new Map(), folders: new Set() })}
+                  >
                     <CheckCheck />
                   </button>
                 )}
@@ -343,7 +461,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
                   title="settings"
                   disabled={!settings}
                   onClick={() => {
-                    setShowSettings(true);
+                    setSheet({ kind: 'settings' });
                     void loadSettings().catch(() => {});
                   }}
                 >
@@ -364,7 +482,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
             multiple
             hidden
             onChange={(e) => {
-              uploader.add([...e.target.files!]);
+              uploader.add([...e.target.files!], folderId);
               e.target.value = '';
             }}
           />
@@ -372,22 +490,50 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
       </header>
 
       <main className="library">
-        {state === 'failed' && (
+        {(failed || list.state === 'failed') && (
           <div className="note">
             <p>could not load your files.</p>
-            <button className="solid" onClick={() => void first()}>
+            <button
+              className="solid"
+              onClick={() => {
+                void first();
+                void list.reload();
+              }}
+            >
               try again
             </button>
           </div>
         )}
-        {state === 'loading' && nothing && (
+        {folder && (
+          <FolderHeader
+            key={folder.id}
+            folder={folder}
+            onShare={() => setSheet({ kind: 'share', picked: { name: folder.name, files: [], folders: [folder.id] } })}
+            onRename={() => setSheet({ kind: 'folder', folder })}
+            remove={() => removeFolder(folder.id)}
+          />
+        )}
+        {cards.length > 0 && (
+          <div className="cards">
+            {cards.map((f) => (
+              <FolderCard
+                key={f.id}
+                folder={f}
+                selected={selected && selected.folders.has(f.id)}
+                onClick={(e) => (selected || e.shiftKey || e.metaKey || e.ctrlKey ? toggleFolder(f.id) : goTo(f.id))}
+                onHold={() => toggleFolder(f.id)}
+              />
+            ))}
+          </div>
+        )}
+        {list.state === 'loading' && nothing && (
           <div className="grid skeleton" aria-label="loading">
             {Array.from({ length: 12 }, (_, i) => (
               <div key={i} className="tile" />
             ))}
           </div>
         )}
-        {state === 'ready' && nothing && query && <p className="note quiet">nothing called "{query}"</p>}
+        {list.state === 'ready' && nothing && !cards.length && query && searched && <p className="note quiet">nothing called "{query}"</p>}
         {empty && (
           <button className="first" onClick={pick}>
             <Upload strokeWidth={1.25} />
@@ -401,23 +547,27 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
             </span>
           </button>
         )}
-        {groupByDay(files, uploads.length > 0).map(([label, items], i) => (
+        {groupByDay(files, sentHere.length > 0).map(([label, items], i) => (
           <section key={label}>
             <h2>{label}</h2>
             <div className="grid">
-              {i === 0 && uploads.map((u) => <UploadTile key={u.id} upload={u} say={say} />)}
+              {i === 0 && sentHere.map((u) => <UploadTile key={u.id} upload={u} say={say} />)}
               {items.map((f) => (
                 <Tile
                   key={f.id}
                   file={f}
-                  selected={selected && selected.has(f.id)}
-                  onClick={() => (selected ? toggle(f.id) : setOpen({ id: f.id, naming: false }))}
+                  selected={selected && selected.files.has(f.id)}
+                  onClick={(e) => clickFile(f, e)}
+                  onHold={() => {
+                    anchor.current = f.id;
+                    toggle([f]);
+                  }}
                 />
               ))}
             </div>
           </section>
         ))}
-        <div ref={more} />
+        <div ref={list.end} />
       </main>
 
       {bar && <div className={selected ? 'bar low' : 'bar'}>{bar}</div>}
@@ -426,27 +576,58 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
         <Viewer
           files={files}
           index={openIndex}
-          purges={purges}
-          startNaming={open!.naming}
-          status={toast?.text ?? ''}
-          say={say}
-          onIndex={(i) => {
-            setOpen({ id: files[i]!.id, naming: false });
-            if (i >= files.length - AHEAD) loadMore();
-          }}
-          onRenamed={renamed}
-          remove={remove}
+          owner={{ purges, startNaming: open!.naming, say, onRenamed: renamed, remove }}
+          status={status}
+          onIndex={(i) => setOpen({ id: files[i]!.id, naming: false })}
+          onNearEnd={() => void list.loadMore()}
           onClose={() => setOpen(null)}
         />
       )}
-      {showSettings && settings && (
+      {sheet?.kind === 'settings' && settings && (
         <SettingsDialog
           settings={settings}
-          status={toast?.text ?? ''}
+          shares={shares.length}
+          status={status}
           reload={loadSettings}
           say={say}
-          onClose={() => setShowSettings(false)}
+          onShares={() => setSheet({ kind: 'shares' })}
+          onClose={closeSheet}
           onSignedOut={onSignedOut}
+        />
+      )}
+      {sheet?.kind === 'shares' && (
+        <SharesSheet shares={shares} status={status} reload={loadShares} say={say} onClose={closeSheet} />
+      )}
+      {sheet?.kind === 'move' && (
+        <MoveSheet files={chosen} folders={folders ?? []} status={status} onMoved={moved} onClose={closeSheet} say={say} />
+      )}
+      {sheet?.kind === 'folder' && (
+        <Sheet title={sheet.folder ? 'rename folder' : 'new folder'} status={status} onClose={closeSheet}>
+          <section>
+            <NameForm
+              label="name"
+              initial={sheet.folder?.name}
+              action={sheet.folder ? 'save' : 'create'}
+              onSave={async (name) => {
+                if (sheet.folder) await saveFolder(sheet.folder.id, name);
+                const made = sheet.folder ? null : await makeFolder(name);
+                await loadFolders();
+                closeSheet();
+                if (made) goTo(made);
+              }}
+            />
+          </section>
+        </Sheet>
+      )}
+      {sheet?.kind === 'share' && (
+        <ShareSheet
+          picked={sheet.picked}
+          status={status}
+          onShared={() => {
+            stopSelecting();
+            void loadShares().catch(() => {});
+          }}
+          onClose={closeSheet}
         />
       )}
       {toast && <Toast key={toast.key} text={toast.text} />}

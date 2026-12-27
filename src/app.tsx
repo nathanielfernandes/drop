@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import { onSignedOut } from './api';
 import { Library } from './library';
 import { SignIn } from './signin';
-import './style.css';
 
 function App() {
   // A setup link asks for a passkey even where someone is signed in already.

@@ -7,7 +7,7 @@
   // Passkeys are bound to the custom domain, so no other address may serve the app.
   "workers_dev": false,
   "preview_urls": false,
-  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*", "/s/*"] },
   "d1_databases": [
     { "binding": "DB", "database_name": "drop", "database_id": "190cdf35-3b54-4514-8417-60bf72d12f70" }
   ],
@@ -19,7 +19,8 @@
     { "name": "drop-rename", "binding": "RENAME", "class_name": "RenameFile" }
   ],
   "ratelimits": [
-    { "name": "AUTH_LIMIT", "namespace_id": "7301", "simple": { "limit": 30, "period": 60 } }
+    { "name": "AUTH_LIMIT", "namespace_id": "7301", "simple": { "limit": 30, "period": 60 } },
+    { "name": "PUBLIC_LIMIT", "namespace_id": "7302", "simple": { "limit": 300, "period": 60 } }
   ],
   "vars": {
     // The pull zone, and the storage zone behind it: https://<region host>/<zone name>.

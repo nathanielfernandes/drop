@@ -12,18 +12,27 @@ import {
   type InputVideoTrack,
   type VideoSample
 } from 'mediabunny';
+import type { Quality as Choice } from './prefs';
 
 /** H.264 needs about this many times the bits of HEVC, which iPhones record, to look the same. */
 const H264_COST = 1.5;
 const LOWEST_BITRATE = 1_000_000;
+/** The longer side, the bits a second at 30 frames, and the most frames a second. */
+const LIMITS = {
+  best: null,
+  smaller: { side: 1920, bitrate: 5_000_000, frameRate: Infinity },
+  smallest: { side: 1280, bitrate: 2_000_000, frameRate: 30 }
+};
 
 /**
  * Writes a QuickTime video to `out` as an MP4 with H.264 and AAC, which play everywhere. Tracks that already are
- * those get copied as they are. Only the dates come along from its metadata, so its location does not.
+ * those, and within the limits of the chosen quality, get copied as they are. Only the dates come along from its
+ * metadata, so its location does not.
  */
 export async function writeMp4(
   file: File,
   out: FileSystemWritableFileStream,
+  quality: Choice,
   onProgress: (part: number) => void,
   signal: AbortSignal
 ): Promise<void> {
@@ -32,7 +41,7 @@ export async function writeMp4(
     input,
     // The index goes first, so that a player can start before it has the whole file.
     output: new Output({ format: new Mp4OutputFormat({ fastStart: 'reserve' }), target: new StreamTarget(out, { chunked: true }) }),
-    video: videoOptions,
+    video: (track) => videoOptions(track, quality),
     audio: { codec: 'aac' },
     tags: ({ date, creationTime }) => ({ date, creationTime }),
     showWarnings: false
@@ -54,16 +63,34 @@ export async function writeMp4(
   }
 }
 
-async function videoOptions(track: InputVideoTrack): Promise<ConversionVideoOptions> {
-  if ((await track.getCodec()) === 'avc') return { codec: 'avc' };
+async function videoOptions(track: InputVideoTrack, quality: Choice): Promise<ConversionVideoOptions> {
+  const limit = LIMITS[quality];
+  const copyable = (await track.getCodec()) === 'avc';
+  if (copyable && !limit) return { codec: 'avc' };
   if (isTransparent(await track.getDecoderConfig())) throw new Error('an mp4 cannot be transparent');
   const { averageBitrate } = await track.computePacketStats();
   const { bestGuessFrameRate } = await track.computeFrameRateMetrics();
+  const width = await track.getDisplayWidth();
+  const height = await track.getDisplayHeight();
+
+  let bitrate = averageBitrate * H264_COST;
+  // Unless told, the encoder assumes 30 a second, and a video with 60 comes out twice the size.
+  let frameRate = bestGuessFrameRate;
+  let scale = 1;
+  if (limit) {
+    frameRate = Math.min(frameRate, limit.frameRate);
+    scale = Math.min(1, limit.side / Math.max(width, height));
+    const most = limit.bitrate * (frameRate > 31 ? 1.5 : 1);
+    if (copyable && scale === 1 && averageBitrate <= most) return { codec: 'avc' };
+    bitrate = Math.min(averageBitrate, most);
+  }
   return {
     codec: 'avc',
-    // Unless told, the encoder assumes 30 a second, and a video with 60 comes out twice the size.
-    frameRate: bestGuessFrameRate,
-    quality: new Quality({ bitrate: Math.max(LOWEST_BITRATE, Math.round(averageBitrate * H264_COST)) }),
+    forceTranscode: true,
+    frameRate,
+    // H.264 needs even sides.
+    ...(scale < 1 && { width: Math.round((width * scale) / 2) * 2, height: Math.round((height * scale) / 2) * 2, fit: 'fill' }),
+    quality: new Quality({ bitrate: Math.max(LOWEST_BITRATE, Math.round(bitrate)) }),
     process: (await track.hasHighDynamicRange()) ? toStandardRange() : undefined
   };
 }

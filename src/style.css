@@ -293,6 +293,107 @@ button:disabled {
   }
 }
 
+/* Folders */
+.place {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+}
+.place > .icon {
+  margin-left: -11px;
+}
+.place > div:not(.ask) {
+  flex: 1;
+  min-width: 0;
+}
+.place h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 17px;
+}
+.place p {
+  font-size: 12px;
+}
+.place .ask p {
+  font-size: inherit;
+}
+.place .tools {
+  margin-right: -11px;
+}
+.shared {
+  padding-top: calc(var(--top) + 20px);
+}
+.shared .grid {
+  margin-top: 12px;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+}
+.card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--fill);
+  text-align: left;
+  transition: background var(--quick);
+}
+.card > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.card strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cover {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--press);
+  color: var(--quiet);
+}
+.cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.card .mark {
+  position: static;
+  flex: none;
+  margin-right: 6px;
+}
+.card .mark:not(.on) {
+  border-color: var(--quiet);
+  background: none;
+}
+@media (hover: hover) {
+  .card:hover {
+    background: var(--press);
+  }
+}
+/* Holding one selects it, so the browser's own menu must stay away. */
+.face,
+.card {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .tile {
   position: relative;
   aspect-ratio: 1;
@@ -599,6 +700,12 @@ dialog header {
 .title p {
   font-size: 12px;
 }
+.title > h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+}
 .rename {
   display: flex;
   align-items: center;
@@ -793,6 +900,101 @@ dialog header {
 .line .ask .btn {
   margin: 0;
 }
+.line a {
+  color: inherit;
+  text-underline-offset: 4px;
+}
+.field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.field input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--strong);
+  font-size: 16px;
+}
+.field input:focus {
+  outline: 2px solid var(--strong);
+  outline-offset: -2px;
+}
+.field p {
+  flex: 0 0 100%;
+}
+.field + small {
+  margin-top: 12px;
+}
+.sheet .places {
+  margin-block: 12px 0;
+}
+.places button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 24px);
+  min-height: 48px;
+  margin-inline: -12px;
+  padding-inline: 12px;
+  border-radius: 10px;
+  color: var(--strong);
+  text-align: left;
+}
+.places svg {
+  color: var(--quiet);
+}
+.places span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .places button:not(:disabled):hover {
+    background: var(--press);
+  }
+}
+.ready {
+  display: grid;
+  gap: 8px;
+}
+.ready .pair {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+.url {
+  padding-bottom: 8px;
+  color: var(--strong);
+  overflow-wrap: anywhere;
+}
+.choices label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  color: var(--strong);
+  cursor: pointer;
+}
+[type='radio'] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 2px solid var(--quiet);
+  border-radius: 50%;
+  appearance: none;
+  cursor: pointer;
+}
+[type='radio']:checked {
+  border: 6px solid var(--strong);
+}
 .sheet ul {
   margin-block: 4px 12px;
 }
@@ -974,7 +1176,35 @@ dialog header {
     gap: 8px;
   }
   .bar.low {
+    flex-direction: column;
+    align-items: stretch;
     bottom: calc(var(--bottom) + 16px);
+    padding: 12px 8px 8px;
+  }
+  .bar.low .says {
+    text-align: center;
+  }
+  .bar.low > .tools > .btn {
+    flex: 1 1 0;
+    padding-inline: 0;
+  }
+  .bar.low .ask {
+    padding: 0;
+  }
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .card {
+    gap: 10px;
+    padding: 6px;
+  }
+  .cover {
+    width: 40px;
+    height: 40px;
+  }
+  .field input {
+    min-height: 44px;
   }
   .bar .btn:not(.icon) {
     padding-inline: 10px;

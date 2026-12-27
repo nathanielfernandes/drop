@@ -8,8 +8,9 @@ upload any file, get a link. a tiny private file host for one person, on cloudfl
 - installs on your phone, and drag, drop or paste on desktop
 - passkeys only, there is no password to leak
 - rename a file and its link follows, old links keep working
+- put files in folders, then share any mix of files and folders with one public link
 - strips the gps location from photos before they leave your device
-- turns mov videos into mp4s that play anywhere, right in your browser (desktop only)
+- turns mov videos into mp4s that play anywhere, right in your browser, as small as you like (desktop only)
 
 **setup**
 

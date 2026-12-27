@@ -14,6 +14,8 @@ export type FileItem = {
   createdAt: number;
   url: string;
   thumbUrl: string | null;
+  /** Null outside every folder. */
+  folderId: string | null;
 };
 
 /** What the browser says about a file when it sends it. */
@@ -24,12 +26,24 @@ export type FileMeta = {
   width?: number;
   height?: number;
   thumb?: ThumbExt;
+  folderId: string | null;
 };
 export type ThumbExt = 'webp' | 'jpg';
 
 export type FilePage = { files: FileItem[]; next: string | null };
-export type PendingUpload = { id: string; name: string; size: number; state: 'copying' | 'failed' };
+export type PendingUpload = {
+  id: string;
+  name: string;
+  size: number;
+  folderId: string | null;
+  state: 'copying' | 'failed';
+};
 export type UploadStatus = { state: 'open' | 'copying' | 'failed' } | { state: 'done'; file: FileItem };
+export type Folder = { id: string; name: string; files: number; bytes: number; coverUrl: string | null };
+/** `files` and `folders` count what was picked for it. */
+export type Share = { id: string; name: string; createdAt: number; files: number; folders: number };
+/** What a visitor gets. `files` counts those outside its folders. */
+export type SharedPage = { name: string; files: number; folders: Folder[] };
 export type Device = { id: string; label: string; usedAt: number; current: boolean };
 export type Settings = { devices: Device[]; purges: boolean; files: number; bytes: number };
 /** Large files are copied to their new name in the background; `job` says which copy to ask about. */
