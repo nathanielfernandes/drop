@@ -1,5 +1,6 @@
 import type { SharedPage } from '../shared/api';
 import { ID_PATTERN } from '../shared/names';
+import { read } from './bunny';
 import { findShare, findSharedCover, findSharedFile } from './collections';
 
 const escape = (text: string) =>
@@ -17,9 +18,8 @@ function previewTags(title: string, share: SharedPage, cover: string | null): st
 async function download(request: Request, env: Env, share: string, fileId: string): Promise<Response> {
   const file = await findSharedFile(env, share, fileId);
   if (!file) return new Response('not found', { status: 404 });
-  const range = request.headers.get('range');
-  const res = await fetch(`${env.CDN_URL}/${file.path}`, { method: request.method, headers: range ? { range } : {} });
-  if (!res.ok) return new Response('could not reach the cdn', { status: 502 });
+  const res = await read(env, file.path, request);
+  if (!res.ok) return new Response('could not reach the storage', { status: 502 });
   const headers = new Headers({
     // The CDN is another site, where a browser ignores a request to save instead of show.
     'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,

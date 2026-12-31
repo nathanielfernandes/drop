@@ -4,7 +4,7 @@ import { getMimeType } from 'hono/utils/mime';
 import type { Site } from '../shared/api';
 import { ID_PATTERN } from '../shared/names';
 import { SITE_FILES_MAX, SITE_FILE_MAX, SLUG_PATTERN, candidates } from '../shared/sites';
-import { removeStored, store } from './bunny';
+import { read, removeStored, store } from './bunny';
 import type { App, Ctx } from './env';
 import { bad, bodyLength, paramId } from './files';
 
@@ -241,12 +241,13 @@ export async function serveSite(request: Request, env: Env, slug: string): Promi
   });
   if (status === 200 && request.headers.get('if-none-match')?.includes(etag)) return new Response(null, { status: 304, headers });
 
-  const range = status === 200 ? request.headers.get('range') : null;
-  const res = await fetch(`${env.CDN_URL}/${versionFolder(file.version)}${file.number}`, {
-    method: request.method,
-    headers: range ? { range } : {}
+  // Part of the 404 page would pass for part of the file that was asked for.
+  const asked = status === 200 ? request : new Request(request.url, { method: request.method });
+  const res = await read(env, `${versionFolder(file.version)}${file.number}`, asked, {
+    cacheEverything: true,
+    cacheTtlByStatus: { '200-299': 30 * 86_400, '300-599': -1 }
   });
-  if (!res.ok && res.status !== 416) return plain('could not reach the cdn', 502);
+  if (!res.ok && res.status !== 416) return plain('could not reach the storage', 502);
   for (const name of ['Content-Length', 'Content-Range', 'Accept-Ranges']) {
     const value = res.headers.get(name);
     if (value) headers.set(name, value);

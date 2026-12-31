@@ -71,6 +71,22 @@ export async function storeLarge(
   }
 }
 
+/**
+ * Answers a visitor's GET or HEAD with a stored file. It asks storage and not the CDN, because the CDN's address is on
+ * the same domain as this Worker, where Cloudflare applies the domain's own SSL mode and may redirect without end.
+ */
+export async function read(env: Env, path: string, request: Request, cf?: RequestInitCfProperties): Promise<Response> {
+  const range = request.headers.get('range');
+  const res = await fetch(`${env.BUNNY_ENDPOINT}/${path}`, {
+    headers: { AccessKey: env.BUNNY_STORAGE_KEY, ...(range && { range }) },
+    cf
+  });
+  if (request.method !== 'HEAD') return res;
+  // Storage refuses HEAD.
+  await res.body?.cancel();
+  return new Response(null, res);
+}
+
 /** Bunny cannot rename or copy, so the bytes make a round trip through the Worker. */
 export async function duplicate(env: Env, from: string, to: string, size: number, type: string): Promise<void> {
   if (size === 0) return store(env, to, null, 0, type);
