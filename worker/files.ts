@@ -138,7 +138,7 @@ async function rename(env: Env, id: string, name: string, job: string): Promise<
   return { ...file, name, path };
 }
 
-function bodyLength(c: Ctx, max: number): number {
+export function bodyLength(c: Ctx, max: number): number {
   const header = c.req.header('content-length');
   const length = Number(header);
   if (!header || !Number.isInteger(length)) throw new HTTPException(411, { message: 'length required' });

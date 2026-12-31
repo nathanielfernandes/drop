@@ -3,11 +3,15 @@
   "name": "drop",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
-  "routes": [{ "pattern": "drop.nathanielfernandes.ca", "custom_domain": true }],
+  "routes": [
+    { "pattern": "drop.nathanielfernandes.ca", "custom_domain": true },
+    // Websites. These need a proxied wildcard dns record: AAAA, name *, address 100::
+    { "pattern": "*-drop.nathanielfernandes.ca/*", "zone_name": "nathanielfernandes.ca" }
+  ],
   // Passkeys are bound to the custom domain, so no other address may serve the app.
   "workers_dev": false,
   "preview_urls": false,
-  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*", "/s/*"] },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
   "d1_databases": [
     { "binding": "DB", "database_name": "drop", "database_id": "190cdf35-3b54-4514-8417-60bf72d12f70" }
   ],
@@ -25,6 +29,8 @@
   "vars": {
     // The pull zone, and the storage zone behind it: https://<region host>/<zone name>.
     "CDN_URL": "https://cdn.nathanielfernandes.ca",
+    // Where a website goes: its name takes the place of the star. Matches the second route.
+    "SITES": "https://*-drop.nathanielfernandes.ca",
     "BUNNY_ENDPOINT": "https://ny.storage.bunnycdn.com/nathanielfernandes"
   },
   // Set by `bun run secrets`, never stored here. BUNNY_API_KEY is optional: see .env.example.

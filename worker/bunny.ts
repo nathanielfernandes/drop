@@ -82,16 +82,19 @@ export async function duplicate(env: Env, from: string, to: string, size: number
   await storeLarge(env, to, res.body, size, type);
 }
 
-export async function removeFolder(env: Env, id: string): Promise<void> {
-  const res = await fetch(`${env.BUNNY_ENDPOINT}/${folder(id)}`, {
+export const removeFolder = (env: Env, id: string) => removeStored(env, folder(id));
+
+/** Removes a folder, given with its closing slash, and everything in it. */
+export async function removeStored(env: Env, path: string): Promise<void> {
+  const res = await fetch(`${env.BUNNY_ENDPOINT}/${path}`, {
     method: 'DELETE',
     headers: { AccessKey: env.BUNNY_STORAGE_KEY }
   });
   await res.body?.cancel();
-  if (!res.ok && res.status !== 404) throw new Error(`Bunny answered ${res.status} to DELETE ${folder(id)}`);
+  if (!res.ok && res.status !== 404) throw new Error(`Bunny answered ${res.status} to DELETE ${path}`);
 
   if (!env.BUNNY_API_KEY) return;
-  const url = encodeURIComponent(`${env.CDN_URL}/${folder(id)}*`);
+  const url = encodeURIComponent(`${env.CDN_URL}/${path}*`);
   const purge = await fetch(`https://api.bunny.net/purge?url=${url}`, {
     method: 'POST',
     headers: { AccessKey: env.BUNNY_API_KEY }

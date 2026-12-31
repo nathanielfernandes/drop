@@ -61,7 +61,7 @@ function forget(id: string) {
   set(uploads.filter((u) => u.id !== id));
 }
 
-function limiter(max: number) {
+export function limiter(max: number) {
   let running = 0;
   const queue: (() => void)[] = [];
   return async <T>(work: () => Promise<T>): Promise<T> => {

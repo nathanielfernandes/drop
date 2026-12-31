@@ -44,8 +44,17 @@ export type Folder = { id: string; name: string; files: number; bytes: number; c
 export type Share = { id: string; name: string; createdAt: number; files: number; folders: number };
 /** What a visitor gets. `files` counts those outside its folders. */
 export type SharedPage = { name: string; files: number; folders: Folder[] };
+/** A published website. `slug` is the part of its address that can be chosen. */
+export type Site = { id: string; slug: string; url: string; files: number; bytes: number; updatedAt: number };
 export type Device = { id: string; label: string; usedAt: number; current: boolean };
-export type Settings = { devices: Device[]; purges: boolean; files: number; bytes: number };
+export type Settings = {
+  devices: Device[];
+  purges: boolean;
+  files: number;
+  bytes: number;
+  /** Every website's address, with a star for its name. */
+  sites: string;
+};
 /** Large files are copied to their new name in the background; `job` says which copy to ask about. */
 export type RenameResult = { file: FileItem } | { job: string };
 export type RenameStatus = { state: 'working' | 'failed' } | { state: 'done'; file: FileItem };

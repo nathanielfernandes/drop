@@ -1,13 +1,15 @@
-import { CheckCheck, FolderInput, FolderPlus, Link, Pencil, Search, Settings2, Share as ShareIcon, Trash2, Upload, X } from 'lucide-react';
+import { CheckCheck, FolderInput, FolderPlus, Globe, Link, Pencil, Search, Settings2, Share as ShareIcon, Trash2, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
-import type { FileItem, Folder, PendingUpload, Settings, Share } from '../shared/api';
+import type { FileItem, Folder, PendingUpload, Settings, Share, Site } from '../shared/api';
 import { api } from './api';
 import { FolderCard, FolderHeader, MoveSheet, NameForm, Sheet, makeFolder, saveFolder } from './folders';
 import { goTo, useDropAndPaste, useFolderId, useKeepAwake } from './hooks';
 import { sharedFiles, type Dropped } from './incoming';
 import { useListing } from './listing';
+import { isZip, siteInZip, type FoundSite } from './publish';
 import { SettingsDialog } from './settings';
 import { ShareSheet, SharesSheet, contents, type Picked } from './sharing';
+import { NewSiteSheet, PublishSheet, SiteCard, SiteSheet } from './sites';
 import { Tile, UploadTile } from './tiles';
 import { Ask, CopyButton, dayGroup, formatSize, plural } from './ui';
 import * as uploader from './uploads';
@@ -19,7 +21,9 @@ const TOAST_MS = 3000;
 /** What is picked. Files are kept whole, because picking goes on across folders and searches. */
 type Selection = { files: Map<string, FileItem>; folders: Set<string> };
 type OpenSheet =
-  | { kind: 'settings' | 'shares' | 'move' }
+  | { kind: 'settings' | 'shares' | 'move' | 'new site' }
+  | { kind: 'site'; id: string }
+  | { kind: 'publish'; found: FoundSite; replaces?: Site; instead?: Dropped }
   | { kind: 'folder'; folder?: Folder }
   | { kind: 'share'; picked: Picked };
 
@@ -53,6 +57,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
   const [searched, setSearched] = useState('');
   const [folders, setFolders] = useState<Folder[] | null>(null);
   const [shares, setShares] = useState<Share[]>([]);
+  const [sites, setSites] = useState<Site[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [failed, setFailed] = useState(false);
   const [sheet, setSheet] = useState<OpenSheet | null>(null);
@@ -79,6 +84,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
 
   const loadSettings = useCallback(async () => setSettings(await api<Settings>('GET', '/settings')), []);
   const loadShares = useCallback(async () => setShares(await api<Share[]>('GET', '/shares')), []);
+  const loadSites = useCallback(async () => setSites(await api<Site[]>('GET', '/sites')), []);
   const loadFolders = useCallback(async () => setFolders(await api<Folder[]>('GET', '/folders')), []);
   /** After files came, went or moved. Only the counts and covers are at stake, so a failure can wait. */
   const recount = useCallback(() => void loadFolders().catch(() => {}), [loadFolders]);
@@ -90,6 +96,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
         api<PendingUpload[]>('GET', '/uploads'),
         loadSettings(),
         loadShares(),
+        loadSites(),
         loadFolders()
       ]);
       uploader.resume(pending);
@@ -101,7 +108,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
     } catch {
       setFailed(true);
     }
-  }, [loadSettings, loadShares, loadFolders]);
+  }, [loadSettings, loadShares, loadSites, loadFolders]);
   useEffect(() => void first(), [first]);
 
   const onFinished = (file: FileItem, unconverted?: boolean) => {
@@ -152,7 +159,19 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
       }
     }
   };
-  const dragging = useDropAndPaste((dropped) => void take(dropped), say);
+  /** Asks first when it is a website, alone in its folder or zip. */
+  const receive = async (dropped: Dropped) => {
+    // Something is being published: that has to end first.
+    if (sheet?.kind === 'publish') return;
+    const [file] = dropped.files;
+    const zip = file && dropped.files.length === 1 && !dropped.folders.length && isZip(file) ? file : null;
+    // A zip that cannot be read is still a file to keep.
+    const found = dropped.site ?? (zip && (await siteInZip(zip).catch(() => null)));
+    if (!found) return take(dropped);
+    const replaces = sheet?.kind === 'site' ? sites.find((s) => s.id === sheet.id) : undefined;
+    setSheet({ kind: 'publish', found, replaces, instead: replaces ? undefined : dropped });
+  };
+  const dragging = useDropAndPaste((dropped) => void receive(dropped), say);
   const sending = uploads.some((u) => u.state === 'waiting' || u.state === 'converting' || u.state === 'sending');
   useKeepAwake(sending);
 
@@ -275,13 +294,15 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
   const openIndex = open ? files.findIndex((f) => f.id === open.id) : -1;
   const sentHere = uploads.filter((u) => u.folderId === folderId);
   const cards = folderId ? [] : (folders ?? []).filter((f) => matches(f.name, query));
+  const siteCards = folderId ? [] : sites.filter((s) => matches(s.slug, query));
   const nothing = !files.length && !sentHere.length;
   const settled = list.state === 'ready' && list.shown === address;
-  const empty = settled && nothing && !query && !searched && (folderId ? !!folder : folders?.length === 0);
+  const empty = settled && nothing && !query && !searched && (folderId ? !!folder : folders?.length === 0 && !sites.length);
   const purges = settings?.purges ?? false;
   const pick = () => input.current!.click();
   const status = toast?.text ?? '';
   const closeSheet = () => setSheet(null);
+  const openSite = sheet?.kind === 'site' ? sites.find((s) => s.id === sheet.id) : undefined;
 
   // One bar at a time, whatever matters most now.
   let bar: ReactNode = null;
@@ -354,7 +375,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
           <button
             className="solid"
             onClick={() => {
-              uploader.add(shared, folderId);
+              void receive({ files: shared, folders: [] });
               setShared([]);
             }}
           >
@@ -409,7 +430,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
           <h1>
             <span className="quiet">~/</span>drop
           </h1>
-          {(files.length > 0 || query || searched || (!folderId && !!folders?.length)) && (
+          {(files.length > 0 || query || searched || (!folderId && !!folders?.length) || siteCards.length > 0) && (
             <label className="search">
               <Search aria-hidden />
               <input
@@ -443,6 +464,11 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
                 {!folderId && folders && !empty && (
                   <button className="btn icon" aria-label="new folder" title="new folder" onClick={() => setSheet({ kind: 'folder' })}>
                     <FolderPlus />
+                  </button>
+                )}
+                {!folderId && settings && (
+                  <button className="btn icon" aria-label="new website" title="new website" onClick={() => setSheet({ kind: 'new site' })}>
+                    <Globe />
                   </button>
                 )}
                 {(files.length > 0 || cards.length > 0) && (
@@ -482,7 +508,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
             multiple
             hidden
             onChange={(e) => {
-              uploader.add([...e.target.files!], folderId);
+              void receive({ files: [...e.target.files!], folders: [] });
               e.target.value = '';
             }}
           />
@@ -513,8 +539,11 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
             remove={() => removeFolder(folder.id)}
           />
         )}
-        {cards.length > 0 && (
+        {cards.length + siteCards.length > 0 && (
           <div className="cards">
+            {siteCards.map((s) => (
+              <SiteCard key={s.id} site={s} disabled={!!selected} onClick={() => setSheet({ kind: 'site', id: s.id })} />
+            ))}
             {cards.map((f) => (
               <FolderCard
                 key={f.id}
@@ -533,7 +562,7 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
             ))}
           </div>
         )}
-        {list.state === 'ready' && nothing && !cards.length && query && searched && <p className="note quiet">nothing called "{query}"</p>}
+        {list.state === 'ready' && nothing && !cards.length && !siteCards.length && query && searched && <p className="note quiet">nothing called "{query}"</p>}
         {empty && (
           <button className="first" onClick={pick}>
             <Upload strokeWidth={1.25} />
@@ -600,6 +629,51 @@ export function Library({ onSignedOut }: { onSignedOut: () => void }) {
       )}
       {sheet?.kind === 'move' && (
         <MoveSheet files={chosen} folders={folders ?? []} status={status} onMoved={moved} onClose={closeSheet} say={say} />
+      )}
+      {sheet?.kind === 'new site' && (
+        <NewSiteSheet
+          status={status}
+          onFound={(found) => setSheet({ kind: 'publish', found })}
+          onClose={closeSheet}
+          say={say}
+        />
+      )}
+      {sheet?.kind === 'publish' && settings && (
+        <PublishSheet
+          found={sheet.found}
+          replaces={sheet.replaces}
+          address={settings.sites}
+          status={status}
+          onPublished={(site) => {
+            setSites((old) => [...old.filter((s) => s.id !== site.id), site].sort((a, b) => (a.slug < b.slug ? -1 : 1)));
+            setSheet({ kind: 'site', id: site.id });
+            say('published');
+          }}
+          onInstead={
+            sheet.instead &&
+            (() => {
+              closeSheet();
+              void take(sheet.instead!);
+            })
+          }
+          onClose={closeSheet}
+          say={say}
+        />
+      )}
+      {openSite && settings && (
+        <SiteSheet
+          key={openSite.id}
+          site={openSite}
+          address={settings.sites}
+          status={status}
+          onChanged={async (site) => {
+            if (!site) closeSheet();
+            await loadSites();
+          }}
+          onFound={(found) => setSheet({ kind: 'publish', found, replaces: openSite })}
+          onClose={closeSheet}
+          say={say}
+        />
       )}
       {sheet?.kind === 'folder' && (
         <Sheet title={sheet.folder ? 'rename folder' : 'new folder'} status={status} onClose={closeSheet}>

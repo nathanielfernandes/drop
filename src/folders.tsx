@@ -83,11 +83,13 @@ export function FolderHeader({ folder, onShare, onRename, remove }: {
 }
 
 /** One field and one button. Stays open, and says why, when saving fails. */
-export function NameForm({ label, initial = '', optional, action, onSave }: {
+export function NameForm({ label, initial = '', optional, action, hint, onSave }: {
   label: string;
   initial?: string;
   optional?: boolean;
   action: string;
+  /** A line under the field that follows what is typed. */
+  hint?: (name: string) => string;
   onSave: (name: string) => Promise<void>;
 }) {
   const [name, setName] = useState(initial);
@@ -114,13 +116,17 @@ export function NameForm({ label, initial = '', optional, action, onSave }: {
         placeholder={label}
         value={name}
         maxLength={200}
+        readOnly={busy}
         autoComplete="off"
+        autoCapitalize={hint ? 'off' : undefined}
+        spellCheck={hint ? false : undefined}
         enterKeyHint="done"
         onChange={(e) => setName(e.target.value)}
       />
       <button className="solid" disabled={busy || (!optional && !name.trim())}>
         {action}
       </button>
+      {hint && <p className="hint">{hint(name)}</p>}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -130,24 +136,26 @@ export function NameForm({ label, initial = '', optional, action, onSave }: {
   );
 }
 
-/** A dialog with a heading and a way out. */
+/** A dialog with a heading and a way out, unless `onClose` is null. */
 export function Sheet({ title, note, status, onClose, children }: {
   title: string;
   note?: string;
   status: string;
-  onClose: () => void;
+  onClose: (() => void) | null;
   children: ReactNode;
 }) {
   return (
-    <Dialog label={title} className="sheet" status={status} onClose={onClose}>
+    <Dialog label={title} className="sheet" status={status} onClose={onClose ?? (() => {})}>
       <header>
         <div>
           <h2>{title}</h2>
           {note && <p className="quiet">{note}</p>}
         </div>
-        <button className="btn icon" aria-label="close" onClick={onClose}>
-          <X />
-        </button>
+        {onClose && (
+          <button className="btn icon" aria-label="close" onClick={onClose}>
+            <X />
+          </button>
+        )}
       </header>
       {children}
     </Dialog>

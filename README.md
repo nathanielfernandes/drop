@@ -9,6 +9,7 @@ upload any file, get a link. a tiny private file host for one person, on cloudfl
 - passkeys only, there is no password to leak
 - rename a file and its link follows, old links keep working
 - put files in folders, then share any mix of files and folders with one public link
+- drop a website's folder or zip and it gets published at its own address
 - strips the gps location from photos before they leave your device
 - turns mov videos into mp4s that play anywhere, right in your browser, as small as you like (desktop only)
 
@@ -23,6 +24,8 @@ bunx wrangler d1 create drop
 bunx wrangler r2 bucket create drop-staging
 bunx wrangler r2 bucket lifecycle add drop-staging expire-stale --expire-days 7
 ```
+
+for websites, also add a proxied `AAAA` record to your domain, name `*`, address `100::`.
 
 put your domain, database id and bunny urls in `wrangler.jsonc`, and your bunny key in `.env` (see `.env.example`). then
 

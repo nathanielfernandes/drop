@@ -214,7 +214,7 @@ export const account = new Hono<App>()
       })
     );
     const { files, bytes } = totals!.results[0] as { files: number; bytes: number };
-    return c.json<Settings>({ devices, purges: Boolean(c.env.BUNNY_API_KEY), files, bytes });
+    return c.json<Settings>({ devices, purges: Boolean(c.env.BUNNY_API_KEY), files, bytes, sites: c.env.SITES });
   })
   .post('/invites', async (c) => {
     const code = randomToken();

@@ -5,6 +5,7 @@ import { collections, shared } from './collections';
 import type { App } from './env';
 import { files } from './files';
 import { sharePage } from './page';
+import { serveSite, siteSlug, sites } from './sites';
 
 export { CopyToBunny, RenameFile } from './files';
 
@@ -25,6 +26,7 @@ app.use(requireSession);
 app.route('/', account);
 app.route('/', files);
 app.route('/', collections);
+app.route('/', sites);
 
 app.notFound((c) => c.json({ error: 'not found' }, 404));
 app.onError((error, c) => {
@@ -36,7 +38,12 @@ app.onError((error, c) => {
 
 export default {
   async fetch(request, env, ctx) {
-    if (new URL(request.url).pathname.startsWith('/s/')) return sharePage(request, env);
+    const url = new URL(request.url);
+    const slug = siteSlug(env, url);
+    // Before anything of the app: what a website runs must stay on the website's own origin.
+    if (slug !== null) return serveSite(request, env, slug);
+    if (url.pathname.startsWith('/s/')) return sharePage(request, env);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     const response = await app.fetch(request, env, ctx);
     const headers = new Headers(response.headers);
     headers.set('Cache-Control', 'no-store');

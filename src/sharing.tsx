@@ -12,6 +12,28 @@ const shareUrl = (id: string) => `${location.origin}/s/${id}`;
 export const contents = (files: number, folders: number) =>
   [files && plural(files, 'file'), folders && plural(folders, 'folder')].filter(Boolean).join(' and ') || 'nothing';
 
+/** An address, and what to do with it. */
+export function LinkReady({ url }: { url: string }) {
+  return (
+    <section className="ready">
+      <p className="url">{url.replace(/^https?:\/\//, '')}</p>
+      <CopyButton className="solid" text={url} label="copy link" icon={<Link />} />
+      <div className="pair">
+        {'share' in navigator && (
+          <button className="wide" onClick={() => navigator.share({ url }).catch(() => {})}>
+            <ShareIcon />
+            send
+          </button>
+        )}
+        <a className="wide" href={url} target="_blank" rel="noreferrer">
+          <ExternalLink />
+          open
+        </a>
+      </div>
+    </section>
+  );
+}
+
 export type Picked = { name: string; files: string[]; folders: string[] };
 
 export function ShareSheet({ picked, status, onShared, onClose }: {
@@ -28,22 +50,7 @@ export function ShareSheet({ picked, status, onShared, onClose }: {
   if (made) {
     return (
       <Sheet title="link ready" note={contents(files.length, folders.length)} status={status} onClose={onClose}>
-        <section className="ready">
-          <p className="url">{url.replace(/^https?:\/\//, '')}</p>
-          <CopyButton className="solid" text={url} label="copy link" icon={<Link />} />
-          <div className="pair">
-            {'share' in navigator && (
-              <button className="wide" onClick={() => navigator.share({ url }).catch(() => {})}>
-                <ShareIcon />
-                send
-              </button>
-            )}
-            <a className="wide" href={url} target="_blank" rel="noreferrer">
-              <ExternalLink />
-              open
-            </a>
-          </div>
-        </section>
+        <LinkReady url={url} />
       </Sheet>
     );
   }

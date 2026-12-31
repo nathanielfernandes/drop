@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun run build && wrangler d1 migrations apply drop --local && AUTH_SECRET=local wrangler dev --local-upstream localhost:8787 --upstream-protocol http",
+    "dev": "bun run build && wrangler d1 migrations apply drop --local && AUTH_SECRET=local wrangler dev --infer-origin-from-routes false --var SITES:http://*-drop.localhost:8787",
     "build": "bun build.ts",
     "check": "wrangler types worker/runtime.d.ts && tsc --noEmit -p src && tsc --noEmit -p sw && tsc --noEmit -p worker",
     "test": "bun test",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@simplewebauthn/browser": "^14.2.0",
     "@simplewebauthn/server": "^14.2.1",
+    "@zip.js/zip.js": "^2.31.1",
     "hono": "^5.0.5",
     "lucide-react": "^1.96.0",
     "mediabunny": "^1.66.8",
